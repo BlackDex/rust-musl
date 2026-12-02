@@ -118,7 +118,7 @@ ENV OPENSSL_ARCH="linux-armv4" \
 
 # Extract the pre-built toolchain from the musl-toolchain image
 # This does not need to be built ever ytime since not much will change
-FROM ${TOOLCHAIN_REGISTRY}/blackdex/musl-toolchain:${IMAGE_TAG}-2026-10-27 AS musl-toolchain
+FROM ${TOOLCHAIN_REGISTRY}/blackdex/musl-toolchain:${IMAGE_TAG}-2026-12-02 AS musl-toolchain
 
 # Start building the musl-base
 FROM target_${IMAGE_TAG} AS build
@@ -168,8 +168,8 @@ RUN <<EOF
 EOF
 
 # Install fortify-headers, musl has no _FORTIFY_SOURCE support of its own
-ARG FORTIFY_HEADERS_VER="3.0.2"
-ARG FORTIFY_HEADERS_HASH="a4aab14c56eb00239cbd61ac65b3e778cf29ec82f06116ba343a50552882f587"
+ARG FORTIFY_HEADERS_VER="3.0.3"
+ARG FORTIFY_HEADERS_HASH="1bdbae56fc00bf137c80aeb9043f999d76423accb2a813f80bc2c5ead041df72"
 RUN <<EOF
     echo "fortify-headers"
 
@@ -265,8 +265,8 @@ RUN <<EOF
 EOF
 
 # Build OpenSSL (used in curl, pq and mariadb)
-ARG SSL_VER="3.5.9"
-ARG SSL_HASH="603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+ARG SSL_VER="3.5.10"
+ARG SSL_HASH="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
 RUN <<EOF
     echo "OpenSSL"
 
@@ -412,9 +412,9 @@ RUN <<EOF
 EOF
 
 # Install prebuilt sccache for the correct host platform
-ARG SCCACHE_VER="0.19.0"
-ARG SCCACHE_HASH_x86_64="aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd"
-ARG SCCACHE_HASH_aarch64="3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d"
+ARG SCCACHE_VER="0.20.1"
+ARG SCCACHE_HASH_x86_64="c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9"
+ARG SCCACHE_HASH_aarch64="505324daad5fcbb1a3cab5d57d26ef42baf4d10b236df7de93a008196f1f2230"
 RUN <<EOF
     case "$(uname -m)" in
       x86_64)
@@ -780,6 +780,93 @@ RUN <<EOF
     rm -rf "${TARGET_PREFIX}/pq18/share/man"
 EOF
 
+
+# Build libpq v19
+FROM build AS build-pq19
+SHELL ["/bin/bash", "-eux", "-o", "pipefail", "-c"]
+ARG PQ_19_VER="19.0"
+ARG PQ_19_HASH="a89fd70efbad6a08c7dbed8d4872e3af30170d9e5ca9dc7906523be95b4e692d"
+WORKDIR /tmp/pq19
+RUN <<EOF
+    echo "PostgreSQL v19"
+
+    ${CURL_CMD} -o "/tmp/postgresql-${PQ_19_VER}.tar.bz2" "https://ftp.postgresql.org/pub/source/v${PQ_19_VER}/postgresql-${PQ_19_VER}.tar.bz2"
+    echo "${PQ_19_HASH} /tmp/postgresql-${PQ_19_VER}.tar.bz2" | sha256sum -c -
+    tar -xj --strip-components=1 -f "/tmp/postgresql-${PQ_19_VER}.tar.bz2"
+    rm -vf "/tmp/postgresql-${PQ_19_VER}.tar.bz2"
+
+    if [[ "${TARGET}" == "arm-unknown-linux-musleabi" ]]; then
+      export LIBS="-latomic"
+    fi
+
+    export PKG_CONFIG="pkg-config --static"
+    export AR="${TARGET_AR}"
+    export LD="${TARGET_LD}"
+    export NM="${TARGET_NM}"
+    export RANLIB="${TARGET_RANLIB}"
+    export LDFLAGS="${TARGET_LDFLAGS}"
+    export CPPFLAGS="${TARGET_CPPFLAGS}"
+    export CFLAGS="${SHARED_CFLAGS} ${TARGET_CFLAGS}"
+    export CC="${TARGET_CC}"
+
+   ./configure \
+      --host="${TARGET}" \
+      --without-readline \
+      --without-llvm \
+      --without-icu \
+      --without-gssapi \
+      --without-ldap \
+      --without-pam \
+      --without-bonjour \
+      --without-selinux \
+      --without-systemd \
+      --without-zstd \
+      --without-lz4 \
+      --without-liburing \
+      --disable-rpath \
+      --with-ssl=openssl \
+      --with-includes="${TARGET_PREFIX}/include" \
+      --with-libraries="${TARGET_PREFIX}/lib" \
+      --prefix="${TARGET_PREFIX}/pq19"
+
+    # build common, port and libpq only
+    cd src/common
+      # Do not use -j"$(nproc)" for `make all` here, that breaks compilation because of bison/flex
+      make all
+      make -j"$(nproc)" install
+    cd ../../src/port
+      make -j"$(nproc)" all
+      make -j"$(nproc)" install
+    cd ../../src/interfaces/libpq
+      make -j"$(nproc)" all-static-lib
+      make -j"$(nproc)" install-lib-static
+
+    # Merge these libraries so pq-sys will work without using pkg-config
+    cd "${TARGET_PREFIX}/pq19/lib"
+      mkdir -v merge && cd merge
+      # Extract the generated .a files
+      # Use the _shlib files since those contain the correct object files to link with libpq.a
+      # https://web.archive.org/web/20260520203346/https://www.postgresql.org/message-id/2656597.1728582542@sss.pgh.pa.us
+      # Create separate extraction directories to prevent name collision overwrites
+      mkdir -pv pq pgcommon pgport
+      "${TARGET_AR}" x ../libpq.a --output=./pq
+      "${TARGET_AR}" x ../libpgcommon_shlib.a --output=./pgcommon
+      "${TARGET_AR}" x ../libpgport_shlib.a --output=./pgport
+      # Merge all these files again into one libpq.a file
+      # This is needed because the pq-sys crate only checks this file: https://github.com/sgrif/pq-sys/issues/27
+      "${TARGET_AR}" crsv libpq.a ./pq/*.o ./pgcommon/*.o ./pgport/*.o
+
+      # Move and cleanup
+      mv -vf libpq.a ../libpq.a
+      cd ../
+      "${TARGET_AR}" sv libpq.a
+      "${TARGET}-strip" -g libpq.a
+      rm -rf merge libpgcommon* libpgport*
+
+    # Default cleanups
+    rm -rf "${TARGET_PREFIX}/pq19/share/man"
+EOF
+
 # Build libsqlite3
 FROM build AS build-sqlite
 SHELL ["/bin/bash", "-eux", "-o", "pipefail", "-c"]
@@ -1056,6 +1143,7 @@ COPY --link --from=build-pq15 ${TARGET_PREFIX}/pq15 ${TARGET_PREFIX}/pq15
 COPY --link --from=build-pq16 ${TARGET_PREFIX}/pq16 ${TARGET_PREFIX}/pq16
 COPY --link --from=build-pq17 ${TARGET_PREFIX}/pq17 ${TARGET_PREFIX}/pq17
 COPY --link --from=build-pq18 ${TARGET_PREFIX}/pq18 ${TARGET_PREFIX}/pq18
+COPY --link --from=build-pq19 ${TARGET_PREFIX}/pq19 ${TARGET_PREFIX}/pq19
 COPY --link --from=build-sqlite /out/ /
 COPY --link --from=build-mariadb /out/ /
 COPY --link --from=build-libxml2 /out/ /
