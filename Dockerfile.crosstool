@@ -60,7 +60,7 @@ EOF
 WORKDIR /tmp
 
 # Now build crosstool-ng, this will not change often, and caching it in base is the best solution here.
-ARG CROSSTOOL_NG_HASH=deacc28df92242014699eac9220e1d18fac3eeb6 # Oct 23, 2026, 05:27 GMT+2
+ARG CROSSTOOL_NG_HASH=f1a846afb814adb19104cad04c4a0b8d8c052618 # Dec 2, 2026, 05:17 GMT+1
 RUN <<EOF
     echo "Downloading crosstool-ng"
 
@@ -105,7 +105,7 @@ COPY cross-targets/base cross-targets/base_x86_64 cross-targets/base_aarch64 /tm
 COPY cross-targets/${TARGET} /tmp/build/target-config
 
 # Custom security patches for musl
-COPY patches/musl/1.2.6/ /tmp/build/patches/musl/1.2.6/
+# COPY patches/musl/1.2.6/ /tmp/build/patches/musl/1.2.6/
 
 COPY --link --from=source /opt/src /opt/src
 
@@ -115,9 +115,9 @@ RUN <<EOF
 
     pushd build
 
-    # Verify both security patches exist
-    test -s patches/musl/1.2.6/0001-CVE-2026-40200_qsort.patch
-    test -s patches/musl/1.2.6/0002-CVE-2026-107891_regcomp.patch
+    # # Verify both security patches exist
+    # test -s patches/musl/1.2.6/0001-CVE-2026-40200_qsort.patch
+    # test -s patches/musl/1.2.6/0002-CVE-2026-107891_regcomp.patch
 
     # Merge base and target config
     cat <(set -a; source "./base_$(uname --machine)" ; set +a ; envsubst < ./base) | tee ./base_host
@@ -134,9 +134,9 @@ RUN <<EOF
     cat .config
     echo -ne "\n-- End crosstool-ng .config\n"
 
-    # Verify the custom patch configuration
-    grep -Fxq 'CT_PATCH_ORDER="bundled,local"' .config
-    grep -Fxq 'CT_LOCAL_PATCH_DIR="/tmp/build/patches"' .config
+    # # Verify the custom patch configuration
+    # grep -Fxq 'CT_PATCH_ORDER="bundled,local"' .config
+    # grep -Fxq 'CT_LOCAL_PATCH_DIR="/tmp/build/patches"' .config
 
     # Start the actual build
     /opt/x-tools/bin/ct-ng "build.$(nproc)"

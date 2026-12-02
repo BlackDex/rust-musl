@@ -5,10 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 We do not use Semantic Versioning, because our images are tagged based on Rust releases and nightly/build-dates.
 
-For maximum stability, use images with tags like `blackdex/rust-musl:aarch64-musl-1.96.0`, `blackdex/rust-musl:arm-musleabi-stable-1.96.0` or `blackdex/rust-musl:x86\_64-musl-nightly-2026-06-02`.<br>
+For maximum stability, use images with tags like `blackdex/rust-musl:aarch64-musl-1.100.0`, `blackdex/rust-musl:arm-musleabi-stable-1.100.0` or `blackdex/rust-musl:x86\_64-musl-nightly-2026-12-02`.<br>
 These may occasionally be rebuilt, but only while they are "current", or possibly if they're recent and serious security issues are discovered in a library.
 
 ---
+
+
+## 2026-12-02
+
+### Added
+  * PostgreSQL v19.0
+
+### Changed
+  * Updated crostools-ng to the latest commit which has musl v1.2.6 CVE patches
+  * Updated sccache to v0.20.1
+  * Updated OpenSSL to v3.5.10
+  * Updated GitHub Actions
+
+### Removed
+  * Custom musl v1.2.6 CVE patches
 
 
 ## 2026-11-11
