@@ -1,5 +1,6 @@
 # Allow the following ENV's to be added after `just`
 RUSTFLAGS := env("RUSTFLAGS", "UNDEF")
+XTRA_ARG := env("XTRA_ARG", "UNDEF")
 PQ_LIB := env("PQ_LIB", "UNDEF")
 VERBOSE := env("VERBOSE", "UNDEF")
 RELEASE := env("RELEASE", "UNDEF")
@@ -10,10 +11,12 @@ _test $crate:
     # Conditionally add test.sh environment variables
     {{ if ARCH == "UNDEF" { "" } else { "ARCH=" + quote(ARCH) } }} \
     {{ if RUSTFLAGS == "UNDEF" { "" } else { "RUSTFLAGS=" + quote(RUSTFLAGS) } }} \
+    {{ if XTRA_ARG == "UNDEF" { "" } else { "XTRA_ARG=" + quote(XTRA_ARG) } }} \
     {{ if PQ_LIB == "UNDEF" { "" } else { "PQ_LIB=" + quote(PQ_LIB) } }} \
     {{ if VERBOSE == "UNDEF" { "" } else { "VERBOSE=" + quote(VERBOSE) } }} \
     {{ if RELEASE == "UNDEF" { "" } else { "RELEASE=" + quote(RELEASE) } }} \
     {{ if FEATURES == "UNDEF" { "" } else { "FEATURES=" + quote(FEATURES) } }} \
+    TLS_BACKEND={{ quote(TLS_BACKEND) }} \
     ./test.sh "$crate"
 
 [group('test')]
@@ -71,6 +74,7 @@ clean $clean_cache='false':
             if [ "${CLEAN_CACHE}" = "true" ]; then
                 printf "Cleaning Cache\n"
                 rm -rf /.cache/registry
+                rm -rf /.cache/git
             fi
             printf "Cleaning Tests\n"
             find /test -iname Cargo.lock -print -exec rm -f {} +;
@@ -78,3 +82,11 @@ clean $clean_cache='false':
             rm -vf /test/*/main.db
             rm -vf /test/*/qemu_*.core
         '
+
+[group('lint')]
+fmt $crate="":
+    @find ./test/{{crate}}* -mindepth 1 -maxdepth 2 -type f -name Cargo.toml -not -path '*/target/*' -print -exec sh -ec 'for manifest do cargo fmt --manifest-path "$manifest"; done' sh {} +;
+
+[group('lint')]
+clippy $crate="":
+    @find ./test/{{crate}}* -mindepth 1 -maxdepth 2 -type f -name Cargo.toml -not -path '*/target/*' -print -exec sh -ec 'for manifest do cargo clippy --all-targets --manifest-path "$manifest"; done' sh {} +;

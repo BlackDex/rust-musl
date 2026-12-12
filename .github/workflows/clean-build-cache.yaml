@@ -60,3 +60,13 @@ jobs:
           package: musl-toolchain-buildcache
           dry-run: false
           older-than: 30 days
+
+      - name: Delete nightly images older than 90 days
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          package: rust-musl
+          use-regex: true
+          delete-tags: '^.+-nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          delete-untagged: false
+          older-than: 90 days
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}

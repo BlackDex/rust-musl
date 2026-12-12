@@ -7,12 +7,7 @@ use hyper::body::Bytes;
 use hyper_rustls::ConfigBuilderExt;
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 
-use std::io;
-
 fn main() {
-    // Set a process wide default crypto provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     // Send GET request and inspect result, with proper error handling.
     if let Err(e) = run_client() {
         eprintln!("FAILED: {e}");
@@ -20,14 +15,14 @@ fn main() {
     }
 }
 
-fn error(err: String) -> io::Error {
-    io::Error::other(err)
+fn error(err: String) -> std::io::Error {
+    std::io::Error::other(err)
 }
 
 #[tokio::main]
-async fn run_client() -> io::Result<()> {
+async fn run_client() -> std::io::Result<()> {
     // Prepare the TLS client config
-    let tls = rustls::ClientConfig::builder()
+    let tls = rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_webpki_roots()
         .with_no_client_auth();
 
@@ -46,11 +41,16 @@ async fn run_client() -> io::Result<()> {
     // stdout.
     let fut = async move {
         let res = client
-            .get("https://raw.githubusercontent.com/BlackDex/rust-musl/main/test/hypercrate/Cargo.toml".parse().unwrap())
+            .get("https://check-tls.akamai.io/v1/tlsinfo.json".parse().unwrap())
             .await
             .map_err(|e| error(format!("Could not get: {:?}", e)))?;
-        println!("Status:\n{}", res.status());
-        println!("Headers:\n{:#?}", res.headers());
+
+        if !res.status().is_success() {
+            return Err(error(format!("TLS check returned {}", res.status())));
+        }
+
+        println!("Status: {}", res.status());
+        println!("Headers: {:#?}", res.headers());
 
         let body = res
             .into_body()
@@ -58,7 +58,13 @@ async fn run_client() -> io::Result<()> {
             .await
             .map_err(|e| error(format!("Could not get body: {:?}", e)))?
             .to_bytes();
-        println!("Body:\n{}", String::from_utf8_lossy(&body));
+
+        println!("Body:");
+        for line in String::from_utf8_lossy(&body).lines() {
+            if !line.trim().is_empty() {
+                println!("{line}");
+            }
+        }
 
         Ok(())
     };

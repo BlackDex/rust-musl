@@ -14,11 +14,11 @@ And since 2025-02-15 all images are available for amd64 and arm64 host platforms
 
 The following libraries are pre-built and marked as `STATIC` already via `ENV` variables so that the Rust Crates know there are static libraries available already.
 * ZLib (`v1.4`)
-* OpenSSL (`v3.5.10`)
-* cURL (`v8.23.0`)
-* sccache (`0.20.1`)
+* OpenSSL (`v3.5.10`) or AWS-LC (`v5.17.0`)
+* cURL (`v8.24.0`)
+* sccache (`0.21.0`)
 * PostgreSQL lib (`v17.12`) + (`v19.0`), (`v18.7`), (`v16.16`) and (`v15.20`)
-* SQLite (`v3.54.1`)
+* SQLite (`v3.55.0`)
 * MariaDB Connector/C (`v3.4.11`) (MySQL Compatible)
 * libxml2 (`v2.15.4`)
 
@@ -158,6 +158,16 @@ For example, to verify the aarch64 v1.96.0 image.
 gh attestation verify --owner BlackDex oci://ghcr.io/blackdex/rust-musl:aarch64-musl-stable-1.96.0
 ```
 
+### OpenSSL or AWS-LC
+
+Since December 2026 images are built for both OpenSSL and AWS-LC.<br>
+The libraries like cURL, PostgreSQL and MariaDB which depend on these TLS/SSL libraries use the respectively build library. This is useful if you want to build your Rust project using aws-lc and want to prevent multiple TLS libraries inside your final binary.
+
+The OpenSSL images do not change, the tags keep as-is.<br>
+If you want to use AWS-LC, then you need to add `-aws-lc` behind the target/architecture.<br>
+So, instead of using `aarch64-musl` use `aarch64-musl-aws-lc`. Or for `x86_64-musl-nightly-2026-12-12` use `x86_64-musl-aws-lc-nightly-2026-12-12`.
+
+
 ### Using a different allocator
 
 Sometimes musl based binaries are slower than glibc based binaries.<br>
@@ -177,7 +187,7 @@ Note that Oracle MySQL can only be built on 64bit architectures, and thus will o
 
 ## Testing
 
-During the automatic build workflow the images are first tested with Rust projects that test all built C/C++ Libraries using Diesel for the database libraries, and openssl, zlib and curl for the other pre-built libraries.
+During the automatic build workflow the images are first tested with Rust projects that test all built C/C++ Libraries using Diesel for the database libraries, and openssl or aws-lc, zlib and curl for the other pre-built libraries.
 
 If the test fails, the image will not be pushed to Docker Hub.
 

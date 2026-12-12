@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
+ARG BUILDKIT_SBOM_SCAN_CONTEXT=true
+ARG BUILDKIT_SBOM_SCAN_STAGE=true
 
 # Which Toolchain Tag to use
 ARG IMAGE_TAG=x86_64-musl
+# Which TLS Backend to use, either openssl or aws-lc
+ARG TLS_BACKEND=openssl
 # Which registry to use for the musl-toolchain
 ARG TOOLCHAIN_REGISTRY=ghcr.io
 # Default RUSTFLAGS to be used per triple env
@@ -39,6 +43,7 @@ RUN <<EOF
         flex \
         gcc \
         libc6-dev \
+        bindgen \
         libclang1-22 \
         jimsh \
         --no-install-recommends \
@@ -59,7 +64,7 @@ EOF
 # Define multiple stages per IMAGE_TAG which hold the default ENVs
 # This keeps all the needed variables which are static within the Dockerfile instead of always providing them via build-arg.
 #
-# Define the openssl architecture and extra compile flags to use during build per IMAGE_TAG
+# Define extra compile flags to use during build per IMAGE_TAG
 ARG CARGO_TARGET_RUSTFLAGS
 FROM base AS target_x86_64-musl
 ENV TARGET="x86_64-unknown-linux-musl"
@@ -121,7 +126,7 @@ ENV OPENSSL_ARCH="linux-armv4" \
 FROM ${TOOLCHAIN_REGISTRY}/blackdex/musl-toolchain:${IMAGE_TAG}-2026-12-02 AS musl-toolchain
 
 # Start building the musl-base
-FROM target_${IMAGE_TAG} AS build
+FROM target_${IMAGE_TAG} AS build-common
 SHELL ["/bin/bash", "-eux", "-o", "pipefail", "-c"]
 
 ENV TARGET_PREFIX=/usr/local/musl \
@@ -165,6 +170,34 @@ RUN <<EOF
     # Let rustc link with -Clink-self-contained=no: its unwind crate asks for -lunwind,
     # and the GCC unwinder in libgcc_eh.a provides the same _Unwind_* API.
     ln -sfn "$(${TARGET_CC} -print-file-name=libgcc_eh.a)" "${SYSROOT}/usr/lib/libunwind.a"
+EOF
+
+# Install prebuilt sccache for the correct host platform
+ARG SCCACHE_VER="0.21.0"
+ARG SCCACHE_HASH_x86_64="178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80"
+ARG SCCACHE_HASH_aarch64="3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918"
+RUN <<EOF
+    case "$(uname -m)" in
+      x86_64)
+        SCCACHE_HASH="${SCCACHE_HASH_x86_64}"
+        HOST_ARCH="x86_64"
+        ;;
+      aarch64|arm64)
+        SCCACHE_HASH="${SCCACHE_HASH_aarch64}"
+        HOST_ARCH="aarch64"
+        ;;
+      *)
+        echo "unsupported arch: $(uname -m)" >&2
+        exit 1
+        ;;
+    esac
+
+    ASSET_NAME="sccache-v${SCCACHE_VER}-${HOST_ARCH}-unknown-linux-musl"
+    ${CURL_CMD} -o "/tmp/${ASSET_NAME}.tar.gz" "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VER}/${ASSET_NAME}.tar.gz"
+
+    echo "${SCCACHE_HASH} /tmp/${ASSET_NAME}.tar.gz" | sha256sum -c -
+    tar -xzf "/tmp/${ASSET_NAME}.tar.gz" -C /usr/local/bin --strip-components=1 --no-same-owner "${ASSET_NAME}/sccache"
+    rm -vf "/tmp/${ASSET_NAME}.tar.gz"
 EOF
 
 # Install fortify-headers, musl has no _FORTIFY_SOURCE support of its own
@@ -213,13 +246,13 @@ set(CMAKE_LINKER       \${CMAKE_CURRENT_LIST_DIR}/bin/${TARGET_LD})
 set(CMAKE_RANLIB       \${CMAKE_CURRENT_LIST_DIR}/bin/${TARGET_RANLIB})
 
 # Compile flags
-# Remove the `-isystem` Fortify from CXX flags, as CXX does not use this, and it causes compile failures
+# Remove the '-isystem' Fortify from CXX flags, as CXX does not use this, and it causes compile failures
 # This because it will cause the fortify library to be included first, and it will fail lookups of needed files
 set(CMAKE_C_FLAGS_INIT   "${TARGET_CFLAGS}")
 set(CMAKE_CXX_FLAGS_INIT "${TARGET_CFLAGS/-isystem ${TARGET_PREFIX}\/include\/fortify /} -D_GLIBCXX_ASSERTIONS")
 
 # Link flags
-# Remove `-static-pie` because cmake might add `-static` itself,
+# Remove '-static-pie' because cmake might add '-static' itself,
 # and that will clash and a build will fail
 set(CMAKE_EXE_LINKER_FLAGS_INIT    "${TARGET_LDFLAGS/-static-pie/-static}")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "${TARGET_LDFLAGS/-static-pie/-static}")
@@ -230,7 +263,7 @@ CMAKE_EOF
     chmod 0444 "${TARGET_PREFIX}/toolchain.cmake"
 EOF
 
-# Build zlib (used in openssl, curl, pq, sqlite and mariadb)
+# Build zlib (used in curl, pq, sqlite and mariadb)
 ARG ZLIB_VER="1.4"
 ARG ZLIB_HASH="4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
 RUN <<EOF
@@ -264,6 +297,7 @@ RUN <<EOF
     find /var/log -type f -delete && rm -rf "${TARGET_PREFIX}/share/man"
 EOF
 
+FROM build-common AS tls-openssl
 # Build OpenSSL (used in curl, pq and mariadb)
 ARG SSL_VER="3.5.10"
 ARG SSL_HASH="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
@@ -349,9 +383,78 @@ RUN <<EOF
     find /var/log -type f -delete && rm -rf "${TARGET_PREFIX}/share/man"
 EOF
 
+FROM build-common AS tls-aws-lc
+# Build AWS-LC (used in curl, pq, mariadb and Rust bindings)
+ARG AWS_LC_VER="5.17.0"
+ARG AWS_LC_HASH="c3b70500ed9e693ee9174bf5eb6a0c56210ceed7389dd4b72d0ad1a707836ff5"
+RUN <<EOF
+    echo "AWS-LC"
+
+    ${CURL_CMD} -o "/tmp/aws-lc-${AWS_LC_VER}.tar.gz" "https://github.com/aws/aws-lc/archive/refs/tags/v${AWS_LC_VER}.tar.gz"
+    echo "${AWS_LC_HASH} /tmp/aws-lc-${AWS_LC_VER}.tar.gz" | sha256sum -c -
+    tar -xzf "/tmp/aws-lc-${AWS_LC_VER}.tar.gz" -C /tmp
+    rm -vf "/tmp/aws-lc-${AWS_LC_VER}.tar.gz"
+
+    cd "aws-lc-${AWS_LC_VER}"
+
+    if [[ "${TARGET}" == "arm-unknown-linux-musleabi" ]] ; then
+      export LIBS="-latomic"
+    fi
+
+    export PKG_CONFIG="pkg-config --static"
+    export AR="${TARGET_AR}"
+    export LD="${TARGET_LD}"
+    export NM="${TARGET_NM}"
+    export RANLIB="${TARGET_RANLIB}"
+    export LDFLAGS="${TARGET_LDFLAGS/-static-pie /}" # -static-pie with cmake clashes with -static
+    export CPPFLAGS="${TARGET_CPPFLAGS}"
+    export CFLAGS="${SHARED_CFLAGS} ${TARGET_CFLAGS}"
+    export CC="${TARGET_CC}"
+    export BINDGEN_EXTRA_CLANG_ARGS="--target=${TARGET} --sysroot=${SYSROOT}"
+
+    mkdir build && cd build
+    #         -DCMAKE_SYSTEM_PROCESSOR="${TARGET%%-*}" \
+    cmake \
+        -DCMAKE_C_STANDARD=11 \
+        -DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN_FILE}" \
+        -DCMAKE_SYSTEM_NAME=Linux \
+        -DCMAKE_SYSROOT="${SYSROOT}" \
+        -DCMAKE_INSTALL_PREFIX="${TARGET_PREFIX}" \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_BINDIR=tbin \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_TESTING=OFF \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DDISABLE_GO=ON \
+        -DDISABLE_PERL=ON \
+        -DBUILD_LIBSSL=ON \
+        -DBUILD_TOOL=ON \
+        -DGENERATE_RUST_BINDINGS=ON \
+        ../
+
+    cmake --build . --parallel "$(nproc)" --target crypto ssl rust_bindings bssl openssl
+    cmake --install .
+    test -s "${TARGET_PREFIX}/lib/libcrypto.a"
+    test -s "${TARGET_PREFIX}/lib/libssl.a"
+    test -s "${TARGET_PREFIX}/tbin/openssl"
+    test -s "${TARGET_PREFIX}/tbin/bssl"
+    test -s "${TARGET_PREFIX}/share/rust/aws_lc_bindings.rs"
+
+    cd /tmp && rm -rf "aws-lc-${AWS_LC_VER}"
+    # Default cleanups
+    find /var/log -type f -delete && rm -rf "${TARGET_PREFIX}/share/man"
+EOF
+
+# Use the installed AWS-LC
+ENV AWS_LC_SYS_STATIC=1 \
+    AWS_LC_SYS_SYSTEM_DIR="${TARGET_PREFIX}" \
+    AWS_LC_SYS_SYSTEM_BINDINGS="${TARGET_PREFIX}/share/rust/aws_lc_bindings.rs" \
+    OPENSSL_NO_VENDOR=1
+
+FROM tls-${TLS_BACKEND} AS build
 # Build curl
-ARG CURL_VER="8.23.0"
-ARG CURL_HASH="8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
+ARG CURL_VER="8.24.0"
+ARG CURL_HASH="fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174"
 RUN <<EOF
     echo "libcurl"
 
@@ -409,34 +512,6 @@ RUN <<EOF
 
     # Default cleanups
     find /var/log -type f -delete && rm -rf "${TARGET_PREFIX}/share/man"
-EOF
-
-# Install prebuilt sccache for the correct host platform
-ARG SCCACHE_VER="0.20.1"
-ARG SCCACHE_HASH_x86_64="c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9"
-ARG SCCACHE_HASH_aarch64="505324daad5fcbb1a3cab5d57d26ef42baf4d10b236df7de93a008196f1f2230"
-RUN <<EOF
-    case "$(uname -m)" in
-      x86_64)
-        SCCACHE_HASH="${SCCACHE_HASH_x86_64}"
-        HOST_ARCH="x86_64"
-        ;;
-      aarch64|arm64)
-        SCCACHE_HASH="${SCCACHE_HASH_aarch64}"
-        HOST_ARCH="aarch64"
-        ;;
-      *)
-        echo "unsupported arch: $(uname -m)" >&2
-        exit 1
-        ;;
-    esac
-
-    ASSET_NAME="sccache-v${SCCACHE_VER}-${HOST_ARCH}-unknown-linux-musl"
-    ${CURL_CMD} -o "/tmp/${ASSET_NAME}.tar.gz" "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VER}/${ASSET_NAME}.tar.gz"
-
-    echo "${SCCACHE_HASH} /tmp/${ASSET_NAME}.tar.gz" | sha256sum -c -
-    tar -xzf "/tmp/${ASSET_NAME}.tar.gz" -C /usr/local/bin --strip-components=1 --no-same-owner "${ASSET_NAME}/sccache"
-    rm -vf "/tmp/${ASSET_NAME}.tar.gz"
 EOF
 
 # Build libpq v15
@@ -870,8 +945,8 @@ EOF
 # Build libsqlite3
 FROM build AS build-sqlite
 SHELL ["/bin/bash", "-eux", "-o", "pipefail", "-c"]
-ARG SQLITE_VER="3.54.1"
-ARG SQLITE_HASH="b6ced585c750916b1052667239a12c25a7ff34e7f06e1e6e01ecb0427657d9c4"
+ARG SQLITE_VER="3.55.0"
+ARG SQLITE_HASH="21ba795069fe2197759d1622c281c299e1953c6640c327bc5604e2b0a8367a27"
 WORKDIR /tmp/sqlite
 RUN <<EOF
     echo "SQLite3"
@@ -992,7 +1067,7 @@ RUN <<EOF
     export LD="${TARGET_LD}"
     export NM="${TARGET_NM}"
     export RANLIB="${TARGET_RANLIB}"
-    # export LDFLAGS="${TARGET_LDFLAGS}" # Do not export LDFLAGS here, it clashes with -static/-static-pie
+    export LDFLAGS="${TARGET_LDFLAGS/-static-pie /}" # -static-pie with cmake clashes with -static
     export CPPFLAGS="${TARGET_CPPFLAGS}"
     export CFLAGS="${SHARED_CFLAGS} ${TARGET_CFLAGS}"
     export CC="${TARGET_CC}"
@@ -1155,10 +1230,13 @@ ENV CROSS_COMPILE=1 \
     TARGET_C_INCLUDE_PATH="${PKG_CONFIG_SYSTEM_INCLUDE_PATH}" \
     TARGET_PKG_CONFIG_ALLOW_CROSS=1 \
     TARGET_PKG_CONFIG_LIBDIR="${PKG_CONFIG_LIBDIR}" \
+    # Ensure mimalloc does not override the C++ new/delete operators
+    # This could cause issues with for example AWS-LC or other libraries during linking
+    MIMALLOC_DEFINES="MI_NO_OVERRIDE_CXX=1" \
     # pq-sys (PostgreSQL) support
     PQ_LIB_STATIC=1 \
     PQ_LIB_DIR="${TARGET_PREFIX}/pq17/lib" \
-    # openssl-sys support
+    # openssl-sys discovers the AWS-LC headers and static libraries here when aws-lc was used
     OPENSSL_STATIC=1 \
     OPENSSL_DIR="${TARGET_PREFIX}" \
     OPENSSL_LIB_DIR="${TARGET_PREFIX}/lib" \
@@ -1189,4 +1267,4 @@ LABEL org.opencontainers.image.authors="BlackDex <black.dex@gmail.com>"
 LABEL org.opencontainers.image.documentation="https://github.com/BlackDex/rust-musl/"
 LABEL org.opencontainers.image.licenses="Apache License 2.0"
 LABEL org.opencontainers.image.url="https://github.com/BlackDex/rust-musl/"
-LABEL org.opencontainers.image.description="MUSL Cross Build Base Image for Rust ${TARGET} with ZLib, OpenSSL, cURL, PostgreSQL (v15,v16,v17,v18), SQLite, MariaDB and LibXML2 static libraries"
+LABEL org.opencontainers.image.description="MUSL Cross Build Base Image for Rust ${TARGET} with ZLib, OpenSSL or AWS-LC, cURL, PostgreSQL (v15,v16,v17,v18,v19), SQLite, MariaDB and LibXML2 static libraries"

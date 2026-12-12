@@ -1,12 +1,13 @@
 [package]
 authors = ["BlackDex <black.dex@gmail.com>"]
 name = "multicrate"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 
 [features]
 default = []
 vendored_openssl = ["openssl/vendored"]
+aws_lc = ["openssl/aws-lc"]
 vendored_sqlite = ["libsqlite3-sys/bundled"]
 vendored_sqlcipher = ["libsqlite3-sys/bundled-sqlcipher"]
 vendored_sqlcipher_and_ssl = ["libsqlite3-sys/bundled-sqlcipher-vendored-openssl"]
@@ -26,8 +27,8 @@ libsqlite3-sys = "*"
 
 # Deps for Diesel / SQLite / MySQL/MariaDB / PostgreSQL testing
 # Tell Diesel to use all these features.
-diesel = { version = "2.3.*", features = ["sqlite", "mysql", "postgres", "chrono", "r2d2"] }
-diesel_migrations = { version = "2.3.*", features = ["sqlite", "mysql", "postgres"] }
+diesel = { version = "2.4.*", features = ["sqlite", "mysql", "postgres", "chrono", "r2d2"] }
+diesel_migrations = { version = "2.4.*", features = ["sqlite", "mysql", "postgres"] }
 
 # Deps for curl testing
 curl = { version = "*", default-features = false }
@@ -37,7 +38,7 @@ serde = { version = "1.0.*", features = ["derive"] }
 serde_json = "1.0.*"
 
 # Deps for MiMalloc intergration
-mimalloc = { version = "*", features = ["secure", "extended"] }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", branch = "main3", default-features = false, features = ["secure", "override"] }
 
 # Deps for zlib testing
 flate2 = { version = "*", features = ["zlib-default"], default-features = false }
@@ -45,18 +46,3 @@ libz-sys = { version = "*" }
 
 # Deps for libxml2 testing
 libxml = "*"
-
-# Strip symbols from the release builds
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#strip
-# Also enable fat LTO for some optimizations
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#lto
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#lto
-[profile.release]
-strip = "symbols"
-codegen-units = 1
-debug = false
-lto = "fat"
-
-[profile.dev]
-strip = "debuginfo"

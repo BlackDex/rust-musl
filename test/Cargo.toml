@@ -1,0 +1,22 @@
+# This workspace is used for testing only and being able to use vscode with rust-analyzer
+[workspace]
+resolver = "3"
+
+members = [
+    "curlcrate",
+    "dieselmulticrate",
+    "dieselmysqlcrate",
+    "dieselpgcrate",
+    "dieselsqlitecrate",
+    "hypercrate",
+    "mimalloccrate",
+    "multicrate",
+    "plaincrate",
+    "pqcrate",
+    "rocketcrate",
+    "rustlscrate",
+    "serdecrate",
+    "sslcrate",
+    "xmlcrate",
+    "zlibcrate",
+]

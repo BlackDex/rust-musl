@@ -221,14 +221,17 @@ def libxml2ver(site: str):
 if __name__ == '__main__':
     PACKAGES: dict[str, str] = {
         # Print the latest versions available from there main mirrors/release-pages
+        'SCCACHE': githubver('mozilla/sccache', r'v\d\..*', r'v'),
+        'FORITFY': githubver('jvoisin/fortify-headers', r'\d\..*', r''),
         'ZLIB': mirrorver('https://zlib.net/', r'zlib-\d\.\d+', r'zlib-', r'\.tar\.gz'),
         'SSL': githubver('openssl/openssl', r'openssl-3\.5\..*', r'openssl-'),
+        'AWS-LC': githubver('aws/aws-lc', r'v\d\..*', r'v'),
         'CURL': convert_version(githubver('curl/curl', r'^curl-\d_', 'curl-')),
-        'SCCACHE': githubver('mozilla/sccache', r'v\d\..*', r'v'),
         'PQ_15': mirrorver('https://ftp.postgresql.org/pub/source/', r'v15\.', 'v'),
         'PQ_16': mirrorver('https://ftp.postgresql.org/pub/source/', r'v16\.', 'v'),
         'PQ_17': mirrorver('https://ftp.postgresql.org/pub/source/', r'v17\.', 'v'),
         'PQ_18': mirrorver('https://ftp.postgresql.org/pub/source/', r'v18\.', 'v'),
+        'PQ_19': mirrorver('https://ftp.postgresql.org/pub/source/', r'v19\.', 'v'),
         'SQLITE': convert_version(mirrorver('https://www.sqlite.org/chronology.html', r'releaselog\/\d_\d+\_\d+', r'releaselog/', r'\.html')),
         'MARIADB': mirrorver('https://archive.mariadb.org/?C=M&O=D', r'connector-c-3\.4\.+', 'connector-c-', r'\/'),
         # 'MYSQL': mirrorver('https://dev.mysql.com/downloads/mysql/?tpl=files&os=src&version=8.4', r'\/downloads\/gpg\/\?file=mysql-8.4', r'/downloads/gpg/?file=mysql-', r'\.tar\.gz.*'),

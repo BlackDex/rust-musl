@@ -48,8 +48,8 @@ fn main() {
     let lib_version = unsafe { mysqlclient_sys::mysql_get_client_version() };
     println!("mysql/mariadb lib version: {lib_version:?}",);
 
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "mysql://localhost?connect_timeout=1&sslmode=require".into());
+    let database_url =
+        std::env::var("DATABASE_URL").unwrap_or_else(|_| "mysql://localhost?connect_timeout=1&sslmode=require".into());
     match MysqlConnection::establish(&database_url) {
         Err(e) => {
             println!("Should fail to connect here:");

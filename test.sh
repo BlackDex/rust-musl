@@ -17,12 +17,14 @@ docker_build() {
   local -r crate="${1}"crate
   local -r target="${2}"
   local -r qemu_cmd="${3}"
+  local -r tls_backend="${TLS_BACKEND/-openssl/}"
+  local -r target_dir="target${tls_backend:+/aws-lc}"
   local -r rust_musl_tag="${target/-unknown-linux/}"
 
   local -r tuid="$(id -u)"
   local -r tgid="$(id -g)"
-  local -r cargo_cache="${PWD}/.cache/registry"
-  mkdir -p "${cargo_cache}" || {
+  local -r cargo_cache="${PWD}/.cache/"
+  mkdir -p "${cargo_cache}/"{registry,git} || {
     echo "Unable to create cargo-cache dir" >&2
     return 1
   }
@@ -34,25 +36,27 @@ docker_build() {
     --cap-drop=ALL \
     --security-opt=no-new-privileges:true \
     --tmpfs "/tmp:rw,nosuid,nodev,exec,mode=0700,uid=${tuid},gid=${tgid}" \
+    -v "${PWD}/test/.cargo/config.toml:/home/rust/.cargo/config.toml:ro" \
     -v "${PWD}/test/${crate}:/home/rust/src:rw" \
-    -v "${cargo_cache}:/usr/local/cargo/registry:rw" \
-    "${DOCKER_UNSET[@]}" \
+    -v "${cargo_cache}/registry:/usr/local/cargo/registry:rw" \
+    -v "${cargo_cache}/git:/usr/local/cargo/git:rw" \
+    "${DOCKER_ENVS[@]}" \
     "${PQ_LIB_DIR[@]}" \
     "${DOCKER_RUSTFLAGS[@]}" \
     "${DOCKER_ALPINE[@]}" \
     -e RUST_BACKTRACE=full \
     -e TMPDIR=/tmp \
-    -it "${IMAGE_REGISTRY}/blackdex/rust-musl:${rust_musl_tag}-${RUST_CHANNEL}" \
+    -it "${IMAGE_REGISTRY}/blackdex/rust-musl:${rust_musl_tag}${tls_backend}-${RUST_CHANNEL}" \
     bash -c "
-      rm -vf target/${target}/${RELTYPE}/${crate}
+      rm -vf ${target_dir}/${target}/${RELTYPE}/${crate}
       cargo -vV
       rustc -vV
-      cargo build --target=${target} ${CARGO_ARG}
-    "
+      cargo build --target=${target} --target-dir=${target_dir} ${CARGO_ARG}
+    " || return
   set +x
 
   cd "test/${crate}" || exit 1
-  local -r binary="target/${target}/${RELTYPE}/${crate}"
+  local -r binary="${target_dir}/${target}/${RELTYPE}/${crate}"
   local elf_info
 
   echo -ne "\n\nTESTING: ${binary/test\//}\n"
@@ -120,22 +124,34 @@ else
   PQ_LIB_DIR=(-e "PQ_LIB_DIR=/usr/local/musl/pq${PQ_LIB}/lib")
 fi
 
-DOCKER_UNSET=()
+if [[ -n "${TLS_BACKEND}" ]]; then
+  TLS_BACKEND="-${TLS_BACKEND}"
+else
+  TLS_BACKEND="-openssl"
+fi
+
+DOCKER_ENVS=()
 if [[ -n "${FEATURES}" ]]; then
-  if [[ "${FEATURES}" == *"vendored_openssl"* ]]; then
-    DOCKER_UNSET+=(-e "OPENSSL_DIR=")
-    DOCKER_UNSET+=(-e "OPENSSL_LIB_DIR=")
-    DOCKER_UNSET+=(-e "OPENSSL_INCLUDE_DIR=")
-    DOCKER_UNSET+=(-e "DEP_OPENSSL_INCLUDE=")
+  if [[ "${FEATURES}" == *"vendored_openssl"* || "${FEATURES}" == *"aws_lc_fips"* ]]; then
+    # AWS-LC
+    DOCKER_ENVS+=(-e "AWS_LC_SYS_SYSTEM_DIR")
+    DOCKER_ENVS+=(-e "AWS_LC_SYS_SYSTEM_BINDINGS")
+    # OpenSSL
+    DOCKER_ENVS+=(-e "OPENSSL_NO_VENDOR=0")
+    DOCKER_ENVS+=(-e "OPENSSL_DIR")
+    DOCKER_ENVS+=(-e "OPENSSL_LIB_DIR")
+    DOCKER_ENVS+=(-e "OPENSSL_INCLUDE_DIR")
+    DOCKER_ENVS+=(-e "DEP_OPENSSL_INCLUDE")
   fi
 
   if [[ "${FEATURES}" == *"vendored_sqlite"* || "${FEATURES}" == *"vendored_sqlcipher"* ]]; then
-    DOCKER_UNSET+=(-e "SQLITE3_LIB_DIR=")
-    DOCKER_UNSET+=(-e "SQLITE3_INCLUDE_DIR=")
+    DOCKER_ENVS+=(-e "SQLITE3_LIB_DIR")
+    DOCKER_ENVS+=(-e "SQLITE3_INCLUDE_DIR")
   fi
 
   if [[ "${FEATURES}" == *"vendored_pq"* ]]; then
-    DOCKER_UNSET+=(-e "PQ_LIB_DIR=")
+    unset PQ_LIB_DIR
+    DOCKER_ENVS+=(-e "PQ_LIB_DIR")
   fi
 fi
 
@@ -146,6 +162,12 @@ if [[ "${FEATURES}" == *"vendored_mysql"* ]]; then
   # It uses CMake's `EXISTS` which doesn't check if it is a file or directory.
   # This lets the mysqlclient-sys crate build the vendored client library
   DOCKER_ALPINE=(--tmpfs "/etc/alpine-release:ro,nosuid,nodev,noexec,size=1k,mode=0555")
+fi
+
+# Enable verbose output for mimalloc
+if [[ "${1}" == "multi" || "${1}" == "mimalloc" ]]; then
+  export MIMALLOC_VERBOSE=1
+  export MIMALLOC_SHOW_STATS=1
 fi
 
 if [[ "${ARCH}" == "armv7" ]]; then

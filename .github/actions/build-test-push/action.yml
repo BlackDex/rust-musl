@@ -54,16 +54,18 @@ runs:
         set -euo pipefail
 
         # We want to test at least the latest version of PostgreSQL we support, and on linux/amd64 we also test one older version.
-        pq_versions="18 17"
+        pq_versions="19 18"
         if [[ "${ACT:-false}" == true && "${PLATFORM}" == "linux/arm64" ]]; then
-          echo "Skipping PQ17 for arm64 when running via act"
+          echo "Skipping PQ19 for arm64 when running via act"
           pq_versions="18"
         fi
 
         docker run --rm \
           --platform "${PLATFORM}" \
-          -v cargo-cache:/root/.cargo/registry \
-          -v "${GITHUB_WORKSPACE}/test/multicrate":/home/rust/src \
+          -v cargo-cache-reg:/usr/local/cargo/registry:rw \
+          -v cargo-cache-git:/usr/local/cargo/git:rw \
+          -v "${GITHUB_WORKSPACE}/test/.cargo/config.toml:/home/rust/.cargo/config.toml:ro" \
+          -v "${GITHUB_WORKSPACE}/test/multicrate:/home/rust/src:rw" \
           --tmpfs /home/rust/src/target:rw,exec,mode=1777 \
           -e RUST_BACKTRACE=full \
           -e "PQ_VERSIONS=${pq_versions}" \
@@ -90,6 +92,7 @@ runs:
       id: publish
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
+        sbom: true
         context: .
         file: ./Dockerfile.musl-base
         platforms: ${{ inputs.platform }}

@@ -11,6 +11,21 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 ---
 
 
+## 2026-12-12
+
+### Added
+  * AWS-LC Builds
+    These builds can be used by adding `-aws-lc` behind the arch.
+    So, `aarch64-musl-aws-lc` or `x86_64-musl-aws-lc-stable`
+
+### Changed
+  * Updated cURL to v8.24.0
+  * Updated sccache to v0.21.0
+  * Updated SQlite to v3.55.0
+  * Updated all tests, formating, checks, crate versions etc...
+  * Cleanup all GHCR nightly images which are older than 90 days
+
+
 ## 2026-12-02
 
 ### Added

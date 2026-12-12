@@ -1,30 +1,16 @@
 [package]
 authors = ["BlackDex <black.dex@gmail.com>"]
 name = "pqcrate"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [features]
 default = []
 vendored_openssl = ["openssl/vendored"]
+aws_lc = ["openssl/aws-lc"]
 vendored_pq = ["pq-sys/bundled"]
 vendored_pq_no_ssl = ["pq-sys/bundled_without_openssl"]
 
 [dependencies]
 openssl = "*"
 pq-sys = "*"
-
-# Strip symbols from the release builds
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#strip
-# Also enable thin LTO for some optimizations
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#lto
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#lto
-[profile.release]
-strip = "symbols"
-codegen-units = 1
-debug = false
-lto = "fat"
-
-[profile.dev]
-strip = "debuginfo"

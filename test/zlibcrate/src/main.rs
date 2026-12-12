@@ -23,8 +23,8 @@ fn decompress(tarpath: PathBuf, extract_path: PathBuf) -> io::Result<()> {
 }
 
 fn compress(input_file: &str, output_file: PathBuf) -> io::Result<()> {
-    use flate2::write::GzEncoder;
     use flate2::Compression;
+    use flate2::write::GzEncoder;
     use tar::Builder;
 
     let file = File::create(output_file)?;

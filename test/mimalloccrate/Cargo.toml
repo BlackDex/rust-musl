@@ -1,23 +1,8 @@
 [package]
 authors = ["BlackDex <black.dex@gmail.com>"]
 name = "mimalloccrate"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 
 [dependencies]
-mimalloc = { version = "*", features = ["secure", "extended"] , default-features = false }
-
-# Strip symbols from the release builds
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#strip
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#strip
-# Also enable thin LTO for some optimizations
-# https://doc.rust-lang.org/stable/rustc/codegen-options/index.html#lto
-# https://doc.rust-lang.org/stable/cargo/reference/profiles.html#lto
-[profile.release]
-strip = "symbols"
-codegen-units = 1
-debug = false
-lto = "fat"
-
-[profile.dev]
-strip = "debuginfo"
+mimalloc = { git = "https://github.com/microsoft/mimalloc", branch = "main3", default-features = false, features = ["secure", "override"] }
