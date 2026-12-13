@@ -1225,6 +1225,9 @@ COPY --link --from=build-libxml2 /out/ /
 
 ENV CROSS_COMPILE=1 \
     # General
+    # Enforce the libc crate to use 64bit time instead of 32bit on 32bit arm
+    CARGO_CFG_LIBC_UNSTABLE_MUSL_V1_2=1 \
+    CARGO_CFG_LIBC_UNSTABLE_TIME64=1 \
     CARGO_BUILD_TARGET="${TARGET}" \
     BINDGEN_EXTRA_CLANG_ARGS="${TARGET_CPPFLAGS}" \
     TARGET_C_INCLUDE_PATH="${PKG_CONFIG_SYSTEM_INCLUDE_PATH}" \

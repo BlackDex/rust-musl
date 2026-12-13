@@ -11,6 +11,13 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 ---
 
 
+## 2026-12-13
+
+### Fixed
+  * Fixed building 32bit ARM by telling the libc crate we use musl v1.2.x
+    This ensures it will use the correct `time_t` function
+
+
 ## 2026-12-12
 
 ### Added
