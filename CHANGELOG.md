@@ -11,6 +11,12 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 ---
 
 
+## 2026-12-14
+
+### Fixed
+  * Fixed version check of Rust since they started using 3 digit minor versioning
+
+
 ## 2026-12-13
 
 ### Fixed

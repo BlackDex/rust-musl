@@ -116,6 +116,8 @@ jobs:
       # We also append the value of workflow input fresh_stable here.
       # This will ensure we do trigger a fresh rustup.
       stable_hash: "${{ steps.rust_versions.outputs.stable_hash }}${{ github.event.inputs.fresh_stable }}"
+      # Only provide a cache key when this stable version has not been built successfully yet
+      stable_cache_key: ${{ steps.stable_cache.outputs.cache-hit != 'true' && steps.stable_cache.outputs.cache-primary-key || '' }}
       #
       # Nightly version
       nightly_version: ${{ steps.rust_versions.outputs.nightly_version }}
@@ -234,7 +236,7 @@ jobs:
           NIGHTLY_HASH=$(echo "${NIGHTLY_VERSION_STRING}" | grep -oP '\s\((\K\S+)(?=\s)')
           github_output "nightly_hash" "${NIGHTLY_HASH}"
 
-          NIGHTLY_SEMVER=$(echo "${NIGHTLY_VERSION//.}" | grep -oP '(\K\d{4})')
+          NIGHTLY_SEMVER=$(echo "${NIGHTLY_VERSION//.}" | grep -oP '(\K\d+)')
           github_output "nightly_semver" "${NIGHTLY_SEMVER}"
 
           # Extract the nightly date from the toml to ensure we only build an existing version
@@ -248,8 +250,8 @@ jobs:
             VW_RUST_VER="$(grep -oP 'channel.*"(\K.*?)(?=")' /tmp/rust-toolchain.toml)"
           fi
 
-          # Check if the version matches X.YY.Z, if not use the STABLE_VERSION instead
-          if [[ "${VW_RUST_VER}" =~ ^[0-9]{1}\.[0-9]{2}\.[0-9]{1}$ ]]; then
+          # Check if the version matches X.Y.Z, if not use the STABLE_VERSION instead
+          if [[ "${VW_RUST_VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             github_output "vaultwarden_version" "${VW_RUST_VER}"
             VAULTWARDEN_SEMVER=${VW_RUST_VER//.}
             github_output "vaultwarden_semver" "${VAULTWARDEN_SEMVER}"
@@ -258,19 +260,20 @@ jobs:
             github_output "vaultwarden_semver" "${STABLE_SEMVER}"
           fi
 
-      - name: Cache previous rustc stable hash
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Check for a successful stable build
+        id: stable_cache
         if: ${{ !github.event.act }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/rustc-stable.hash
-          key: build-vars-rustc-stable-${{ steps.rust_versions.outputs.stable_hash }}
-          restore-keys: |
-            build-vars-rustc-stable-
+          path: ~/rustc-stable.success
+          key: rustc-stable-success-${{ steps.rust_versions.outputs.stable_hash }}
+          lookup-only: true
 
       # Check if this is a scheduled job, if so, set to nightly
       - name: Get build variables
         id: build_vars
         env:
+          STABLE_CACHE_HIT: ${{ steps.stable_cache.outputs.cache-hit }}
           FRESH_STABLE: ${{ github.event.inputs.fresh_stable }}
           STABLE_HASH: ${{ steps.rust_versions.outputs.stable_hash }}
           NIGHTLY_DATE_TOML: ${{ steps.rust_versions.outputs.nightly_date_toml }}
@@ -288,26 +291,18 @@ jobs:
           github_output "current_date" "${DATE}"
 
           #
-          # Since `act` doesn't support actions/cache (yet) we check some env vars here.
-          # With this we can fake the cache if we want to so we can test the flow.
-          if [[ -n "${RUSTC_STABLE_HASH_ACT}" ]]; then
-            echo "Found RUSTC_STABLE_HASH_ACT"
-            echo "${RUSTC_STABLE_HASH_ACT}" | tee ~/rustc-stable.hash
+          # Allow act to simulate a successful stable build
+          if [[ -n "${RUSTC_STABLE_HASH_ACT:-}" && "${RUSTC_STABLE_HASH_ACT}" == "${STABLE_HASH}" ]]; then
+            STABLE_CACHE_HIT=true
           fi
 
           #
           # Determine if we need to update the stable version
-          export RUSTC_STABLE_HASH_CACHED="$( cat ~/rustc-stable.hash 2>/dev/null )"
-          if [[ -n "${FRESH_STABLE}" ]]; then
-            github_output "stable_trigger" "true"
-          elif [[ "${RUSTC_STABLE_HASH_CACHED}" != ${STABLE_HASH} ]]; then
-            echo "Cached: '${RUSTC_STABLE_HASH_CACHED}' - Current: '${STABLE_HASH}'"
+          if [[ -n "${FRESH_STABLE}" || "${STABLE_CACHE_HIT}" != "true" ]]; then
             github_output "stable_trigger" "true"
           else
             github_output "stable_trigger" ""
           fi
-          # Store the current stable hash in GHA Cache
-          echo "${STABLE_HASH}" | tee ~/rustc-stable.hash
 
           #
           # Determine nightly date
@@ -993,3 +988,24 @@ jobs:
           subject-name: quay.io/blackdex/rust-musl
           subject-digest: ${{ steps.comb_nightly.outputs.digest }}
           push-to-registry: true
+
+
+  # ###
+  # Only cache the stable hash after all builds and manifests succeeded
+  save_stable_hash:
+    name: Cache successful Rust stable build
+    needs:
+      - mbuild_vars
+      - musl_base_merge
+    if: ${{ !github.event.act && needs.mbuild_vars.outputs.stable_cache_key != '' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Create stable build marker
+        run: touch ~/rustc-stable.success
+
+      - name: Save stable build marker
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/rustc-stable.success
+          key: ${{ needs.mbuild_vars.outputs.stable_cache_key }}
