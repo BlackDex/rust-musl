@@ -201,8 +201,8 @@ RUN <<EOF
 EOF
 
 # Install fortify-headers, musl has no _FORTIFY_SOURCE support of its own
-ARG FORTIFY_HEADERS_VER="3.0.3"
-ARG FORTIFY_HEADERS_HASH="1bdbae56fc00bf137c80aeb9043f999d76423accb2a813f80bc2c5ead041df72"
+ARG FORTIFY_HEADERS_VER="3.0.4"
+ARG FORTIFY_HEADERS_HASH="3357eb03c4cf0237d4598202138e3df11f1391897d58fc8cfb34076f5b31028e"
 RUN <<EOF
     echo "fortify-headers"
 
@@ -385,8 +385,8 @@ EOF
 
 FROM build-common AS tls-aws-lc
 # Build AWS-LC (used in curl, pq, mariadb and Rust bindings)
-ARG AWS_LC_VER="5.17.0"
-ARG AWS_LC_HASH="c3b70500ed9e693ee9174bf5eb6a0c56210ceed7389dd4b72d0ad1a707836ff5"
+ARG AWS_LC_VER="5.18.0"
+ARG AWS_LC_HASH="f42816a0882ad20bf6d510d5fbafc5976840aa1e6127736d2907ee41b0d06f13"
 RUN <<EOF
     echo "AWS-LC"
 

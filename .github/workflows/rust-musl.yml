@@ -693,6 +693,7 @@ jobs:
       # ###
       # Rust Nightly
       - name: Build, test and push - Rust Nightly
+        continue-on-error: ${{ steps.push_stable.outcome == 'success' || steps.push_vw_stable.outcome == 'success' }}
         id: push_nightly
         uses: ./.github/actions/build-test-push
         with:
@@ -717,7 +718,7 @@ jobs:
           TLS_BACKEND: ${{ matrix.tls_backend }}
           RUNNER_TEMP: ${{ runner.temp }}
         run: |
-          mkdir -p ${RUNNER_TEMP}/digests-nightly-${IMAGE_TAG}-${TLS_BACKEND}
+          mkdir -p "${RUNNER_TEMP}/digests-nightly-${IMAGE_TAG}-${TLS_BACKEND}"
           touch "${RUNNER_TEMP}/digests-nightly-${IMAGE_TAG}-${TLS_BACKEND}/${DIGEST#sha256:}"
 
       - name: Upload digest - Rust Nightly
@@ -950,7 +951,24 @@ jobs:
           pattern: digests-nightly-${{ matrix.image_tag }}-${{ matrix.tls_backend }}*
           merge-multiple: true
 
+      - name: Check nightly digests
+        id: nightly_digests
+        env:
+          DIGEST_DIR: ${{ runner.temp }}/digests-nightly-${{ matrix.image_tag }}-${{ matrix.tls_backend }}
+        run: |
+          count=0
+          for f in "$DIGEST_DIR"/*; do
+            [ -e "$f" ] && count=$((count + 1))
+          done
+
+          if [ "$count" -eq 2 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping nightly merge, found ${count} of 2 digests"
+          fi
+
       - name: Create combined manifests - Nightly
+        if: ${{ steps.nightly_digests.outputs.ready == 'true' }}
         env:
           REGISTRIES: ${{ needs.mbuild_vars.outputs.registry_list }}
           MANIFEST_TAGS: ${{ steps.base_tags.outputs.nightly }}
@@ -959,6 +977,7 @@ jobs:
         run: *create_manifests
 
       - name: Inspect combined manifests - Nightly
+        if: ${{ steps.nightly_digests.outputs.ready == 'true' }}
         id: comb_nightly
         env:
           REGISTRIES: ${{ needs.mbuild_vars.outputs.registry_list }}

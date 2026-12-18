@@ -14,13 +14,14 @@ And since 2025-02-15 all images are available for amd64 and arm64 host platforms
 
 The following libraries are pre-built and marked as `STATIC` already via `ENV` variables so that the Rust Crates know there are static libraries available already.
 * ZLib (`v1.4`)
-* OpenSSL (`v3.5.10`) or AWS-LC (`v5.17.0`)
+* OpenSSL (`v3.5.10`) or AWS-LC (`v5.18.0`)
 * cURL (`v8.24.0`)
 * sccache (`0.21.0`)
 * PostgreSQL lib (`v17.12`) + (`v19.0`), (`v18.7`), (`v16.16`) and (`v15.20`)
 * SQLite (`v3.55.0`)
 * MariaDB Connector/C (`v3.4.11`) (MySQL Compatible)
 * libxml2 (`v2.15.4`)
+* Fortify Headers (`v3.0.4`)
 
 
 ## Changelog
