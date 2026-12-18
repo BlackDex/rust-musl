@@ -432,7 +432,7 @@ jobs:
   # Building the final MUSL Based images including the rust toolchain.
   musl_base:
     if: ${{ github.repository == 'BlackDex/rust-musl' }}
-    name: Build MUSL Base Image - ${{ matrix.image_tag }} - ${{ matrix.os }}
+    name: Build MUSL Base Image - ${{ matrix.image_tag }}-${{ matrix.tls_backend }} - ${{ matrix.os }}
     needs:
       - mbuild_vars
       - ubuntu_base

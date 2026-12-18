@@ -14,7 +14,6 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 ## 2026-12-18
 
 ### Changed
-  * Updated Fortify Headers to v3.0.4
   * Updated AWS-LC to v5.18
 
 ### Fixed
