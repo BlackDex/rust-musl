@@ -693,7 +693,7 @@ jobs:
       # ###
       # Rust Nightly
       - name: Build, test and push - Rust Nightly
-        continue-on-error: ${{ steps.push_stable.outcome == 'success' || steps.push_vw_stable.outcome == 'success' }}
+        continue-on-error: ${{ needs.mbuild_vars.outputs.stable_trigger == 'true' || needs.mbuild_vars.outputs.nightly_trigger != 'true' }}
         id: push_nightly
         uses: ./.github/actions/build-test-push
         with:

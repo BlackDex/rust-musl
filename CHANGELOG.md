@@ -11,6 +11,12 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 ---
 
 
+## 2026-12-19
+
+### Fixed
+  * Another attempt to fix nightly build failing not blocking everything
+
+
 ## 2026-12-18
 
 ### Changed
