@@ -10,6 +10,13 @@ These may occasionally be rebuilt, but only while they are "current", or possibl
 
 ---
 
+## 2026-12-24
+
+### Changed
+  * Updated AWS-LC to v5.19
+  * Updated sccache to v0.23.0
+  * Adjusted `update_libs.py` to provide checksums too, and use GitHub Token if needed/provided
+
 
 ## 2026-12-19
 

@@ -10,7 +10,14 @@
 #   The "str" call is only needed to make the test pass on Python, you
 #   do not need to include it when using this function.
 
+import hashlib
+import os
 import re
+import sys
+
+from collections.abc import Callable
+from functools import lru_cache
+
 import requests
 import toml
 
@@ -159,6 +166,21 @@ def mirrorver(site: str, href_prefix: str, strip_prefix: str | None = None, re_p
         return 'No version found'
 
 
+@lru_cache(maxsize=None)
+def github_api(path: str):
+    """Retrieve JSON from the GitHub API
+
+    Unauthenticated requests are limited to 60 per hour, set GITHUB_TOKEN to raise this limit.
+    """
+
+    # Only add the token here, and not to SESSION, to prevent sending it to other sites
+    token = os.environ.get('GITHUB_TOKEN')
+    headers = {'Authorization': f'Bearer {token}'} if token else {}
+    with SESSION.get(f'https://api.github.com/{path}', headers=headers, timeout=(5, 15)) as res:
+        res.raise_for_status()
+        return res.json()
+
+
 def githubver(repo: str, version_filter: str = r'.*', strip_prefix: str | None = None):
     """Retrieve the current version of the package based upon tags from github
 
@@ -167,18 +189,13 @@ def githubver(repo: str, version_filter: str = r'.*', strip_prefix: str | None =
     """
 
     try:
-        url = f'https://api.github.com/repos/{repo}/tags?per_page=50'
-        cache_key = f'cached_data_{url}'
-        if not hasattr(githubver, cache_key):
-            with SESSION.get(url, stream=False, timeout=(2, 3)) as res:
-                setattr(githubver, cache_key, res.json())
-
-        metadata = getattr(githubver, cache_key)
+        metadata = github_api(f'repos/{repo}/tags?per_page=50')
 
         matches = [item['name'] for item in metadata if re.search(version_filter, item['name'])]
         latest_version = natsorted(matches).pop().replace(strip_prefix, '')
         return f'{latest_version}'
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as err:
+        print(f'{repo}: {err}', file=sys.stderr)
         return 'Package not found'
     except IndexError:
         return 'No version found'
@@ -218,24 +235,170 @@ def libxml2ver(site: str):
         return 'libxml2 versions not found'
 
 
+def sqlite_release():
+    """Retrieve the current version of SQLite, including the SHA3-256 hash and the year used in the download URL
+
+    SQLite provides a machine-readable CSV inside a comment on the download page:
+      PRODUCT,VERSION,RELATIVE-URL,SIZE-IN-BYTES,SHA3-HASH
+    """
+
+    try:
+        with SESSION.get('https://www.sqlite.org/download.html', timeout=(5, 15)) as res:
+            res.raise_for_status()
+            match = re.search(
+                r'^PRODUCT,([\d.]+),(\d{4})/sqlite-autoconf-\d+\.tar\.gz,\d+,([0-9a-f]{64})\s*$',
+                res.text,
+                re.MULTILINE,
+            )
+    except requests.exceptions.RequestException as err:
+        print(f'sqlite: {err}', file=sys.stderr)
+        return 'Package not found'
+
+    if not match:
+        return 'No version found'
+
+    ver, year, sha3 = match.groups()
+    return ver, {'sha3_256': sha3, 'year': year}
+
+
+def with_hashes(ver: str, **lookups: Callable[[str], str]):
+    """Combine a version with one or more hashes
+
+    Every keyword is used as label, and its function is called with the found version.
+    A failed lookup never prevents the other packages from being printed.
+
+    >>> with_hashes('1.2.3', sha256=lambda v: f'hash-of-{v}')
+    ('1.2.3', {'sha256': 'hash-of-1.2.3'})
+    >>> with_hashes('Package not found', sha256=lambda v: f'hash-of-{v}')
+    ('Package not found', {})
+    """
+
+    hash_dict: dict[str, str] = {}
+    if ver[:1].isdigit():
+        for label, lookup in lookups.items():
+            try:
+                hash_dict[label] = lookup(ver)
+            except (requests.exceptions.RequestException, LookupError) as err:
+                print(f'{label} for version {ver}: {err}', file=sys.stderr)
+                hash_dict[label] = 'Hash not found'
+
+    return ver, hash_dict
+
+
+def checksum_file(url: str, filename: str | None = None):
+    """Retrieve a SHA256 hash from a checksum file published by the project
+    The filename defaults to the name of the checksum file without `.sha256`
+
+    >>> checksum_file('https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2.sha256')
+    '441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd'
+    """
+
+    filename = filename or url.rsplit('/', 1)[-1].removesuffix('.sha256')
+    with SESSION.get(url, timeout=(5, 15)) as res:
+        res.raise_for_status()
+
+        # Either `<hash>`, `<hash>  <file>`, `<hash> *<file>` or `<hash>  ./<file>`
+        for line in res.text.splitlines():
+            match = re.fullmatch(r'([0-9a-f]{64})(?:\s+\*?(?:\./)?(\S+))?\s*', line)
+            if match and match.group(2) in (None, filename):
+                return match.group(1)
+
+    raise LookupError(f'{filename} not found in {url}')
+
+
+def github_digest(repo: str, tag: str, asset: str):
+    """Retrieve the SHA256 hash GitHub calculated for an uploaded release asset
+    This is not available for the generated `/archive/refs/tags/` files
+
+    >>> github_digest('madler/zlib', 'v1.4', 'zlib-1.4.tar.xz')
+    '4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c'
+    """
+
+    for item in github_api(f'repos/{repo}/releases/tags/{tag}')['assets']:
+        if item['name'] == asset and (item.get('digest') or '').startswith('sha256:'):
+            return item['digest'].removeprefix('sha256:')
+
+    raise LookupError(f'No digest for {asset} in {repo} {tag}')
+
+
+def homebrew_hash(formula: str, url: str):
+    """Retrieve the SHA256 hash from Homebrew, only if it is for exactly the same download URL"""
+
+    with SESSION.get(f'https://formulae.brew.sh/api/formula/{formula}.json', timeout=(5, 15)) as res:
+        res.raise_for_status()
+        stable = res.json()['urls']['stable']
+
+    if stable['url'] != url:
+        raise LookupError(f'Homebrew uses {stable["url"]} instead of {url}')
+    return stable['checksum']
+
+
+def download_hash(url: str):
+    """Download a file and calculate the SHA256 hash, only use this for small files without a published hash"""
+
+    sha256 = hashlib.sha256()
+    with SESSION.get(url, stream=True, timeout=(5, 15)) as res:
+        res.raise_for_status()
+        # Use the raw stream, since iter_content() could decompress the data
+        for chunk in res.raw.stream(65536, decode_content=False):
+            sha256.update(chunk)
+
+    return sha256.hexdigest()
+
+
+def postgresql_hash(ver: str):
+    return checksum_file(f'https://ftp.postgresql.org/pub/source/v{ver}/postgresql-{ver}.tar.bz2.sha256')
+
+
+def sccache_hash(ver: str, arch: str):
+    return checksum_file(f'https://github.com/mozilla/sccache/releases/download/v{ver}/sccache-v{ver}-{arch}-unknown-linux-musl.tar.gz.sha256')
+
+
 if __name__ == '__main__':
-    PACKAGES: dict[str, str] = {
+    PACKAGES: dict[str, str | tuple[str, dict[str, str]]] = {
         # Print the latest versions available from there main mirrors/release-pages
-        'SCCACHE': githubver('mozilla/sccache', r'v\d\..*', r'v'),
-        'FORITFY': githubver('jvoisin/fortify-headers', r'\d\..*', r''),
-        'ZLIB': mirrorver('https://zlib.net/', r'zlib-\d\.\d+', r'zlib-', r'\.tar\.gz'),
-        'SSL': githubver('openssl/openssl', r'openssl-3\.5\..*', r'openssl-'),
-        'AWS-LC': githubver('aws/aws-lc', r'v\d\..*', r'v'),
-        'CURL': convert_version(githubver('curl/curl', r'^curl-\d_', 'curl-')),
-        'PQ_15': mirrorver('https://ftp.postgresql.org/pub/source/', r'v15\.', 'v'),
-        'PQ_16': mirrorver('https://ftp.postgresql.org/pub/source/', r'v16\.', 'v'),
-        'PQ_17': mirrorver('https://ftp.postgresql.org/pub/source/', r'v17\.', 'v'),
-        'PQ_18': mirrorver('https://ftp.postgresql.org/pub/source/', r'v18\.', 'v'),
-        'PQ_19': mirrorver('https://ftp.postgresql.org/pub/source/', r'v19\.', 'v'),
-        'SQLITE': convert_version(mirrorver('https://www.sqlite.org/chronology.html', r'releaselog\/\d_\d+\_\d+', r'releaselog/', r'\.html')),
-        'MARIADB': mirrorver('https://archive.mariadb.org/?C=M&O=D', r'connector-c-3\.4\.+', 'connector-c-', r'\/'),
+        'SCCACHE': with_hashes(
+            githubver('mozilla/sccache', r'v\d\..*', r'v'),
+            x86_64=lambda v: sccache_hash(v, 'x86_64'),
+            aarch64=lambda v: sccache_hash(v, 'aarch64'),
+        ),
+        'FORITFY': with_hashes(
+            githubver('jvoisin/fortify-headers', r'\d\..*', r''),
+            sha256=lambda v: download_hash(f'https://github.com/jvoisin/fortify-headers/archive/refs/tags/{v}.tar.gz'),
+        ),
+        'ZLIB': with_hashes(
+            mirrorver('https://zlib.net/', r'zlib-\d\.\d+', r'zlib-', r'\.tar\.gz'),
+            sha256=lambda v: github_digest('madler/zlib', f'v{v}', f'zlib-{v}.tar.xz'),
+        ),
+        'SSL': with_hashes(
+            githubver('openssl/openssl', r'openssl-3\.5\..*', r'openssl-'),
+            sha256=lambda v: checksum_file(f'https://github.com/openssl/openssl/releases/download/openssl-{v}/openssl-{v}.tar.gz.sha256'),
+        ),
+        'AWS-LC': with_hashes(
+            githubver('aws/aws-lc', r'v\d\..*', r'v'),
+            sha256=lambda v: homebrew_hash('aws-lc', f'https://github.com/aws/aws-lc/archive/refs/tags/v{v}.tar.gz'),
+        ),
+        'CURL': with_hashes(
+            convert_version(githubver('curl/curl', r'^curl-\d_', 'curl-')),
+            sha256=lambda v: github_digest('curl/curl', f'curl-{v.replace(".", "_")}', f'curl-{v}.tar.xz'),
+        ),
+        'PQ_15': with_hashes(mirrorver('https://ftp.postgresql.org/pub/source/', r'v15\.', 'v'), sha256=postgresql_hash),
+        'PQ_16': with_hashes(mirrorver('https://ftp.postgresql.org/pub/source/', r'v16\.', 'v'), sha256=postgresql_hash),
+        'PQ_17': with_hashes(mirrorver('https://ftp.postgresql.org/pub/source/', r'v17\.', 'v'), sha256=postgresql_hash),
+        'PQ_18': with_hashes(mirrorver('https://ftp.postgresql.org/pub/source/', r'v18\.', 'v'), sha256=postgresql_hash),
+        'PQ_19': with_hashes(mirrorver('https://ftp.postgresql.org/pub/source/', r'v19\.', 'v'), sha256=postgresql_hash),
+        'SQLITE': sqlite_release(),
+        'MARIADB': with_hashes(
+            mirrorver('https://archive.mariadb.org/?C=M&O=D', r'connector-c-3\.4\.+', 'connector-c-', r'\/'),
+            # This is the hash of the archive.mariadb.org tarball, not of the GitHub tag archive
+            sha256=lambda v: checksum_file(f'https://archive.mariadb.org/connector-c-{v}/sha256sums.txt', f'mariadb-connector-c-{v}-src.tar.gz'),
+        ),
         # 'MYSQL': mirrorver('https://dev.mysql.com/downloads/mysql/?tpl=files&os=src&version=8.4', r'\/downloads\/gpg\/\?file=mysql-8.4', r'/downloads/gpg/?file=mysql-', r'\.tar\.gz.*'),
-        'LIBXML2': githubver('GNOME/libxml2', r'v2\..*', r'v'),
+        'LIBXML2': with_hashes(
+            githubver('GNOME/libxml2', r'v2\..*', r'v'),
+            # This is the hash of the download.gnome.org tarball, not of the GitHub tag archive
+            sha256=lambda v: checksum_file(f'https://download.gnome.org/sources/libxml2/{v.rsplit(".", 1)[0]}/libxml2-{v}.sha256sum', f'libxml2-{v}.tar.xz'),
+        ),
         # Also print some other version or from other resources just to compare
         '---': '---',
         'SSL3_X': githubver('openssl/openssl', r'openssl-.*', r'openssl-'),
@@ -253,9 +416,12 @@ if __name__ == '__main__':
         'LIBXML2_ALPINE': alpinever('libxml2'),
     }
 
-    # Show a list of packages with current versions
-    for pkg, version in PACKAGES.items():
+    # Show a list of packages with current versions, and the hashes when available
+    for pkg, release in PACKAGES.items():
         if pkg == '---':
             print(f'{pkg}')
-        else:
-            print(f'{pkg}="{version}"')
+            continue
+
+        version, hashes = (release, {}) if isinstance(release, str) else release
+        columns = [f'{pkg}="{version}"'.ljust(20), *(f'{label}="{value}"' for label, value in hashes.items())]
+        print('  '.join(columns).rstrip())
